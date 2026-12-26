@@ -1,179 +1,306 @@
+# ContextLeaf – Classification multimodale des maladies végétales
 
-# ContextLeaf‑Réduit : Diagnostic multimodal de maladies des plantes
+## 1. Présentation du projet
 
-> **Implémentation allégée du framework ContextLeafXAI**
-> *Inspiré de l'article : “Context aware multimodal plant disease diagnosis using agro ecological metadata and explainable inference”* (Nagur Zakeeya & Swarna Latha Sugali)
+Les maladies végétales représentent un problème majeur dans le domaine agricole. Leur identification automatique à partir d'images constitue une application importante de l'intelligence artificielle.
 
-Ce dépôt propose une version simplifiée et reproductible de **ContextLeafXAI**, un cadre multimodal qui combine des **images de feuilles** et des **métadonnées agro‑écologiques** (température, humidité, pluviométrie, pH du sol, carbone organique) pour diagnostiquer les maladies des plantes.
-Le modèle implémenté est une **Gated Fusion Model** : un ResNet‑18 pour l’image, un MLP pour le contexte, et une porte (gate) qui apprend à pondérer dynamiquement chaque modalité.
+L'objectif de ce projet est d'étudier l'intérêt de combiner deux sources d'information pour la classification des maladies des plantes :
 
----
+- Les caractéristiques visuelles extraites des images de feuilles.
+- Les informations environnementales et agro-écologiques.
 
-## 🏗️ Architecture du modèle
+Cette étude repose sur une adaptation simplifiée de l'approche ContextLeafXAI, présentée dans les travaux de Nagur Zakeeya et Swarna Latha Sugali.
 
-L’article original propose **LeafContextReasonNet**, une architecture à fusion guidée par la fiabilité des données. Notre implémentation en est une version réduite mais fonctionnelle.
+Le modèle développé utilise une stratégie de fusion adaptative appelée Gated Fusion, permettant d'ajuster automatiquement la contribution de chaque source d'information.
 
-![Architecture du modèle Gated Fusion](docs/gated_fusion_multimodal_architecture.png)
+## 2. Architecture proposée
 
-| Composant | Rôle | Détail dans ce dépôt |
-|-----------|------|----------------------|
-| **Encodeur visuel** | Extraire les symptômes à partir de l’image | ResNet‑18 pré‑entraîné sur ImageNet, sans la couche `fc` → vecteur de 512 dimensions |
-| **Encodeur contextuel** | Encoder les 5 variables agro‑écologiques | MLP : 5 → 64 → 32 (ReLU + Dropout) |
-| **Mécanisme de porte (gate)** | Décider du poids relatif image/contexte | Petite couche linéaire (544 → 1) + Sigmoïde → \( g \in [0,1] \) |
-| **Fusion** | Combiner les deux modalités | Concaténation pondérée : \( [g \cdot v,\; (1-g) \cdot c] \) |
-| **Classifieur** | Prédire la maladie | Couche linéaire (544 → `num_classes`) |
+L'approche retenue s'inspire de LeafContextReasonNet tout en privilégiant une architecture moins complexe et moins coûteuse en ressources de calcul.
 
-**Porte (gate)** :
-C'est le cœur de la gated fusion. Elle prend la concaténation des deux embeddings ([v, c]) et produit un scalaire g via une sigmoïde. g pondère l'image, (1-g) pondère le contexte. L'intuition est que le réseau apprend à faire confiance à la modalité la plus informative pour chaque échantillon, comme dans la reliability-aware gated fusion de ContextLeafXAI.
+![Architecture multimodale](docs/gated_fusion_multimodal_architecture.png)
 
-**Différences avec l’article original** :
+### 2.1. Principaux composants
 
-- L’article utilise EfficientNet‑B3 + ViT‑B/16 pour l’image ; nous utilisons un ResNet‑18 plus léger.
-- L’article gère des métadonnées plus riches (météo, sol, géographie, saison, qualité des données) ; nous nous limitons à 5 features synthétiques corrélées au label.
-- L’article propose une double explication (Grad‑CAM + attribution contextuelle) ; notre version se concentre sur la classification.
+| Module | Architecture | Fonction |
+|---|---|---|
+| Branche visuelle | ResNet-18 pré-entraîné sur ImageNet | Extraction d'un vecteur de 512 caractéristiques visuelles |
+| Branche contextuelle | MLP : 5 → 64 → 32 | Transformation des données environnementales |
+| Porte adaptative | Couche linéaire 544 → 1 et Sigmoïde | Calcul de l'importance relative des deux modalités |
+| Fusion multimodale | Concaténation pondérée | Construction d'une représentation commune |
+| Classification | Couche linéaire 544 → num_classes | Identification de la classe de maladie |
 
----
+### 2.2. Principe de la fusion adaptative
 
-## 📂 Datasets utilisés
+Le réseau traite séparément les données visuelles et contextuelles avant de procéder à leur combinaison.
 
-| Dataset | Contenu | Utilisation dans ce projet |
-|---------|---------|----------------------------|
-| **PlantDoc‑OD** (Object Detection) | Images de feuilles annotées (format XML) – 8 classes de tomate | **Entraînement** : les images sont copiées dans `dataset/train/<classe>` après mapping via `CLASS_MAP` |
-| **PlantDoc‑Dataset** (classification) | Images déjà organisées en dossiers par classe | **Entraînement** : ajoutées aux mêmes classes cibles |
-| **AD** | 4 classes : Healthy, Bacterial Spot, Early Blight, Mosaic Virus | **Test** : évaluation finale sur un jeu de données différent (cross‑dataset) |
+On considère :
 
-**Classes cibles (8)** : Healthy, Bacterial Spot, Early Blight, Late Blight, Leaf Mold, Mosaic Virus, Septoria Leaf Spot, Yellow Leaf Curl.
+- `v` : le vecteur de caractéristiques visuelles.
+- `c` : le vecteur de caractéristiques contextuelles.
+- `g` : le coefficient de pondération compris entre 0 et 1.
 
-> ⚠️ **Important** : Les jeux de données ne sont **pas** versionnés dans ce dépôt (voir `.gitignore`). Vous devez les télécharger séparément et les placer dans `raw_data/` (ou adapter les chemins dans `prepare_data1.py`).
+La représentation finale est obtenue selon la formule suivante :
 
----
+$$
+F = [g \cdot v,\; (1-g) \cdot c]
+$$
 
-## 📁 Rôle de chaque fichier
+Lorsque la valeur de `g` est proche de 1, le modèle accorde davantage d'importance à l'image. À l'inverse, une valeur proche de 0 favorise les informations contextuelles.
 
-| Fichier | Description |
-|---------|-------------|
-| `prepare_data1.py` | **Préparation des données** : parcourt les dossiers bruts (PlantDoc‑OD, PlantDoc‑Dataset, AD), applique le mapping des classes et copie les images dans `dataset/train/` et `dataset/test/`. |
-| `prepare_data2.py` | **Pipeline multimodal** : construit un DataFrame (image, label, split), génère 5 features contextuelles synthétiques corrélées au label, normalise les features (stats du train uniquement), et fournit les `DataLoader` PyTorch. |
-| `model.py` | **Définition du modèle** : `GatedFusionModel` (ResNet‑18 + MLP + gate) et  `ImageOnlyModel` fonction Baseline  et fonction `build_model()`. |
-| `train.py` | **Boucle d’entraînement** : split stratifié train/validation, early stopping sur le macro‑F1, class weights pour le déséquilibre, sauvegarde du meilleur checkpoint et évaluation finale sur le test. |
-| `evaluate.py` | **Métriques** : calcul des poids de classes, évaluation (`evaluate`) avec support d’un sous‑ensemble de classes (`restrict_labels`), rapport de classification, matrice de confusion. |
-| `contextLeaf_reduit.ipynb` | **Notebook d’exécution** : enchaîne les étapes (préparation, entraînement, évaluation) de façon interactive. |
+Ce mécanisme permet au réseau d'apprendre une stratégie de fusion adaptée aux différentes observations.
 
----
-## 📊 Résultats
+### 2.3. Adaptation de l'approche scientifique
 
-Les résultats ci-dessous correspondent aux expériences sauvegardées dans `checkpoints/`. 
-Le modèle a été entraîné sur les 8 classes de PlantDoc et évalué en cross-dataset sur les 4 classes du jeu AD.
+| Approche de l'article | Approche implémentée |
+|---|---|
+| EfficientNet-B3 et ViT-B/16 | ResNet-18 |
+| Métadonnées environnementales étendues | Cinq variables contextuelles synthétiques |
+| Architecture avancée LeafContextReasonNet | Architecture Gated Fusion simplifiée |
+| Grad-CAM et attribution contextuelle | Classification multimodale |
 
-### ⚙️ Configuration des expériences
-*   **Époques maximum** : 20
-*   **Learning Rate** : 1e-4
-*   **Weight Decay** : 1e-4
-*   **Bruit contextuel (noise_level)** : 1.5
-*   **Batch Size** : 32
+Ces simplifications permettent de concentrer l'étude sur le mécanisme de fusion et son influence sur les performances de classification.
 
----
+## 3. Données expérimentales
 
-### 🟢 Cas 1 : Modèle Multimodal (Image + Contexte)
-*Fichiers de référence : `args1.json`, `best_val_metrics1.json`, `test_metrics1.json`, `classifiction_report1.txt`*
-*   **Meilleure époque (Early Stopping)** : 8
+### 3.1. Sources des données
 
-**Performances globales :**
+Trois jeux de données sont exploités dans le cadre de cette étude.
 
-| Métrique | Validation (PlantDoc) | Test (AD) |
-| :--- | :--- | :--- |
-| **Accuracy** | 0.6403| 0.7072 |
-| **Balanced Accuracy** | 0.6445 | 0.5075 |
-| **Macro-F1** | 0.6548 | 0.5362 |
-| **Weighted-F1** | 0.6397 | 0.6667 |
+| Jeu de données | Description | Utilisation |
+|---|---|---|
+| PlantDoc-OD | Images annotées au format XML | Entraînement |
+| PlantDoc-Dataset | Images réparties par catégories | Entraînement |
+| AD | Images appartenant à quatre catégories | Évaluation externe |
 
-**Rapport de classification détaillé (Test AD) :**
+Les données PlantDoc sont utilisées pour l'apprentissage et la validation du modèle.
 
-| Classes | Precision | Recall | F1-score | Support |
-| :--- | ---: | ---: | ---: | ---: |
+Le dataset AD permet d'évaluer sa capacité de généralisation sur des données provenant d'une autre source, selon une stratégie Cross-Dataset.
+
+### 3.2. Catégories étudiées
+
+Le problème de classification comporte huit catégories :
+
+1. Healthy
+2. Bacterial Spot
+3. Early Blight
+4. Late Blight
+5. Leaf Mold
+6. Mosaic Virus
+7. Septoria Leaf Spot
+8. Yellow Leaf Curl
+
+L'évaluation externe concerne uniquement quatre classes communes avec le dataset AD.
+
+### 3.3. Variables contextuelles
+
+En complément des images, cinq caractéristiques agro-écologiques sont utilisées :
+
+- Température.
+- Humidité.
+- Précipitations.
+- pH du sol.
+- Carbone organique du sol.
+
+Ces variables sont générées synthétiquement avec une corrélation aux classes de maladies.
+
+La normalisation est réalisée à partir des statistiques du jeu d'entraînement uniquement.
+
+> Les datasets ne sont pas inclus dans le dépôt Git. Ils doivent être téléchargés séparément et placés dans le répertoire `raw_data/`. Les chemins peuvent également être modifiés dans `prepare_data1.py`.
+
+## 4. Organisation du projet
+
+| Fichier ou dossier | Responsabilité |
+|---|---|
+| `prepare_data1.py` | Collecte, réorganisation et harmonisation des classes provenant des différents datasets. |
+| `prepare_data2.py` | Génération des variables contextuelles, normalisation et création des DataLoaders PyTorch. |
+| `model.py` | Implémentation de GatedFusionModel, ImageOnlyModel et de la fonction build_model(). |
+| `train.py` | Entraînement, validation, gestion du déséquilibre des classes et sauvegarde des meilleurs modèles. |
+| `evaluate.py` | Calcul des métriques, génération des rapports de classification et matrices de confusion. |
+| `contextLeaf_reduit.ipynb` | Exécution interactive des différentes étapes expérimentales. |
+| `checkpoints/` | Sauvegarde des modèles et des résultats expérimentaux. |
+| `docs/` | Illustrations de l'architecture et résultats graphiques. |
+
+## 5. Méthodologie expérimentale
+
+Le processus expérimental comporte les étapes suivantes :
+
+1. Préparation et harmonisation des images.
+2. Génération des caractéristiques contextuelles.
+3. Séparation stratifiée des données d'entraînement et de validation.
+4. Entraînement des modèles.
+5. Sélection du meilleur modèle selon le Macro-F1.
+6. Évaluation sur un jeu de données externe.
+7. Analyse et comparaison des performances.
+
+Une pondération des classes est également appliquée afin de limiter les effets du déséquilibre des données.
+
+### 5.1. Hyperparamètres
+
+| Paramètre | Valeur |
+|---|---|
+| Nombre maximal d'époques | 20 |
+| Taux d'apprentissage | 0.0001 |
+| Weight Decay | 0.0001 |
+| Niveau de bruit contextuel | 1.5 |
+| Taille du batch | 32 |
+| Critère d'Early Stopping | Macro-F1 |
+
+## 6. Évaluation des modèles
+
+Afin de mesurer l'apport des informations contextuelles, trois configurations expérimentales sont comparées.
+
+### 6.1. Expérience A – Classification multimodale
+
+Cette première configuration exploite simultanément les images des feuilles et les cinq variables environnementales.
+
+La meilleure performance de validation est obtenue à la huitième époque.
+
+| Indicateur | Validation PlantDoc | Test AD |
+|---|---:|---:|
+| Accuracy | 0.6403 | 0.7072 |
+| Balanced Accuracy | 0.6445 | 0.5075 |
+| Macro-F1 | 0.6548 | 0.5362 |
+| Weighted-F1 | 0.6397 | 0.6667 |
+
+#### Résultats par catégorie sur le dataset AD
+
+| Catégorie | Précision | Rappel | F1-score | Effectif |
+|---|---:|---:|---:|---:|
 | Bacterial Spot | 0.7636 | 0.4375 | 0.5563 | 96 |
 | Early Blight | 0.4000 | 0.3636 | 0.3810 | 11 |
 | Healthy | 0.8438 | 0.2596 | 0.3971 | 104 |
 | Mosaic Virus | 0.6963 | 0.9691 | 0.8103 | 291 |
-| **Accuracy** | | | **0.7072** | **502** |
-| **Macro avg** | 0.6759 | 0.5075 | 0.5362 | 502 |
-| **Weighted avg** | 0.7332 | 0.7072 | 0.6667 | 502 |
+| Accuracy | — | — | 0.7072 | 502 |
+| Macro avg | 0.6759 | 0.5075 | 0.5362 | 502 |
+| Weighted avg | 0.7332 | 0.7072 | 0.6667 | 502 |
 
----
+Fichiers associés :
 
-### 🔵 Cas 2 : Modèle Images Only (Gated Fusion évalué sans contexte)
-*Fichiers de référence : `test_metrics_images_only.json`, `classification_report_images_only.txt`*
-*Note : Évalué sur le même checkpoint que le Cas 1, mais avec `use_context: false`.*
+- `args1.json`
+- `best_val_metrics1.json`
+- `test_metrics1.json`
+- `classifiction_report1.txt`
 
-**Performances globales :**
+### 6.2. Expérience B – Désactivation du contexte
 
-| Métrique | Test (AD) |
-| :--- | :--- |
-| **Accuracy** | 0.7072 |
-| **Balanced Accuracy** | 0.5075 |
-| **Macro-F1** | 0.5362 |
-| **Weighted-F1** | 0.6667 |
+Cette deuxième expérience consiste à réutiliser le modèle multimodal précédemment entraîné en désactivant les informations contextuelles pendant l'inférence.
 
-**Rapport de classification détaillé (Test AD) :**
+Le même checkpoint est utilisé avec le paramètre `use_context: false`.
 
-| Classes | Precision | Recall | F1-score | Support |
-| :--- | ---: | ---: | ---: | ---: |
-| Bacterial Spot | 0.7636 | 0.4375 | 0.5563 | 96 |
-| Early Blight | 0.4000 | 0.3636 | 0.3810 | 11 |
-| Healthy | 0.8438 | 0.2596 | 0.3971 | 104 |
-| Mosaic Virus | 0.6963 | 0.9691 | 0.8103 | 291 |
-| **Accuracy** | | | **0.7072** | **502** |
-| **Macro avg** | 0.6759 | 0.5075 | 0.5362 | 502 |
-| **Weighted avg** | 0.7332 | 0.7072 | 0.6667 | 502 |
+| Indicateur | Test AD |
+|---|---:|
+| Accuracy | 0.7072 |
+| Balanced Accuracy | 0.5075 |
+| Macro-F1 | 0.5362 |
+| Weighted-F1 | 0.6667 |
 
----
+Les résultats détaillés par catégorie sont également identiques à ceux de l'expérience A.
 
-### 🟡 Cas 3 : Baseline (ResNet-18 Image Only)
-*Fichiers de référence : `args_baseline.json`, `best_val_metrics_baseline.json`, `test_metrics_baseline.json`, `classification_report_baseline.txt`*
-*   **Meilleure époque (Early Stopping)** : 7
+Cette expérience permet d'analyser l'influence effective de la branche contextuelle sur les performances du modèle.
 
-**Performances globales :**
+Fichiers associés :
 
-| Métrique | Validation (PlantDoc) | Test (AD) |
-| :--- | :--- | :--- |
-| **Accuracy** |  0.6491  | 0.7052 |
-| **Balanced Accuracy** |  0.6594| 0.5212 |
-| **Macro-F1** |  0.6681| 0.5660 |
-| **Weighted-F1** |  0.6473 | 0.6781 |
+- `test_metrics_images_only.json`
+- `classification_report_images_only.txt`
 
-**Rapport de classification détaillé (Test AD) :**
+### 6.3. Expérience C – Modèle visuel de référence
 
-| Classes | Precision | Recall | F1-score | Support |
-| :--- | ---: | ---: | ---: | ---: |
+Un modèle ResNet-18 indépendant est entraîné uniquement à partir des images.
+
+Cette configuration constitue la baseline utilisée pour mesurer les éventuels avantages de l'approche multimodale.
+
+Le meilleur résultat de validation est atteint à la septième époque.
+
+| Indicateur | Validation PlantDoc | Test AD |
+|---|---:|---:|
+| Accuracy | 0.6491 | 0.7052 |
+| Balanced Accuracy | 0.6594 | 0.5212 |
+| Macro-F1 | 0.6681 | 0.5660 |
+| Weighted-F1 | 0.6473 | 0.6781 |
+
+#### Résultats par catégorie sur le dataset AD
+
+| Catégorie | Précision | Rappel | F1-score | Effectif |
+|---|---:|---:|---:|---:|
 | Bacterial Spot | 0.6230 | 0.3958 | 0.4841 | 96 |
 | Early Blight | 0.5714 | 0.3636 | 0.4444 | 11 |
 | Healthy | 0.8200 | 0.3942 | 0.5325 | 104 |
 | Mosaic Virus | 0.7057 | 0.9313 | 0.8030 | 291 |
-| **Accuracy** | | | **0.7052** | **502** |
-| **Macro avg** | 0.6800 | 0.5212 | 0.5660 | 502 |
-| **Weighted avg** | 0.7106 | 0.7052 | 0.6781 | 502 |
+| Accuracy | — | — | 0.7052 | 502 |
+| Macro avg | 0.6800 | 0.5212 | 0.5660 | 502 |
+| Weighted avg | 0.7106 | 0.7052 | 0.6781 | 502 |
 
----
+Fichiers associés :
 
-### 💡 Résumé comparatif (Test AD)
+- `args_baseline.json`
+- `best_val_metrics_baseline.json`
+- `test_metrics_baseline.json`
+- `classification_report_baseline.txt`
 
-| Modèle | Accuracy | Balanced Acc | Macro-F1 | Weighted-F1 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Multimodal (Cas 1)** | **70.72%** | 50.75% | 53.62% | 66.67% |
-| **Images Only (Cas 2)** | **70.72%** | 50.75% | 53.62% | 66.67% |
-| **Baseline (ResNet18)** | 70.52% | **52.12%** | **56.60%** | **67.81%** |
+## 7. Comparaison et interprétation des résultats
 
-*À noter : Les performances entre le Cas 1 et le Cas 2 sont strictement identiques. Cela suggère que sur ce jeu de test spécifique (AD), l'ajout du contexte n'a pas modifié les prédictions finales du modèle par rapport à une inférence purement visuelle.*
+### 7.1. Synthèse des performances
 
-### 4. Matrice de confusion du Modèle Multimodal (Test AD)
+| Configuration | Accuracy | Balanced Accuracy | Macro-F1 | Weighted-F1 |
+|---|---:|---:|---:|---:|
+| Fusion Image + Contexte | **70.72 %** | 50.75 % | 53.62 % | 66.67 % |
+| Fusion sans contexte | **70.72 %** | 50.75 % | 53.62 % | 66.67 % |
+| ResNet-18 de référence | 70.52 % | **52.12 %** | **56.60 %** | **67.81 %** |
 
-*Cette matrice illustre les performances du modèle sur les 4 classes du jeu de test AD. Les lignes représentent les vraies classes, les colonnes les prédictions.*
+### 7.2. Analyse des observations
 
-![Matrice de confusion](docs/confusion_matrix1.png)
+Les résultats expérimentaux permettent de dégager plusieurs observations :
 
-## 📝 Réferences
+- L'approche multimodale obtient une légère amélioration de l'Accuracy, avec un gain de 0.20 point de pourcentage par rapport à la baseline.
+- Le modèle ResNet-18 présente de meilleurs résultats en matière de Macro-F1, de Balanced Accuracy et de Weighted-F1.
+- La désactivation du contexte ne produit aucune variation des métriques mesurées sur le dataset AD.
+- La catégorie Mosaic Virus est la mieux reconnue par les deux modèles.
+- Les performances restent limitées pour certaines catégories moins représentées.
 
-**Zakeeya, N., & Sugali, S. L. (2026).**  
-*Context aware multimodal plant disease diagnosis using agro ecological metadata and explainable inference.*  
-**Discover Computing**, 29(734).  
-DOI : [10.1007/s10791-026-10536-9](https://doi.org/10.1007/s10791-026-10536-9)
+Ainsi, l'intégration des données contextuelles ne démontre pas une amélioration significative et systématique des performances dans les conditions expérimentales retenues.
+
+### 7.3. Matrice de confusion
+
+La matrice de confusion permet d'identifier les erreurs de classification et les confusions entre les différentes catégories du dataset AD.
+
+Les lignes correspondent aux classes réelles et les colonnes aux classes prédites.
+
+![Matrice de confusion du modèle multimodal](docs/confusion_matrix1.png)
+
+## 8. Limites et perspectives
+
+Les principales limites de cette implémentation sont :
+
+- L'utilisation de données environnementales synthétiques plutôt que de mesures réelles.
+- Le risque de biais lié à la génération des variables contextuelles à partir des classes.
+- Le déséquilibre entre les différentes catégories.
+- La différence de distribution entre les données d'entraînement et de test.
+- L'absence de mécanismes avancés d'explicabilité.
+
+Plusieurs pistes d'amélioration peuvent être envisagées :
+
+- Intégrer de véritables données météorologiques et pédologiques.
+- Tester d'autres architectures d'extraction des caractéristiques visuelles.
+- Étudier les coefficients produits par le mécanisme de porte.
+- Intégrer Grad-CAM pour améliorer l'interprétabilité des prédictions.
+- Évaluer le modèle sur des datasets plus diversifiés et équilibrés.
+
+## 9. Conclusion
+
+Ce projet présente une adaptation simplifiée d'une architecture multimodale destinée à la reconnaissance automatique des maladies végétales.
+
+L'expérimentation met en évidence la faisabilité d'une fusion entre les caractéristiques visuelles et les informations agro-écologiques.
+
+Cependant, les résultats obtenus montrent que l'ajout du contexte synthétique ne garantit pas une amélioration des performances par rapport à une approche exclusivement visuelle.
+
+L'exploitation de données environnementales réelles constitue donc une perspective importante pour mieux évaluer l'intérêt de cette approche.
+
+## 10. Référence bibliographique
+
+Zakeeya, N., & Sugali, S. L. (2026).
+
+*Context aware multimodal plant disease diagnosis using agro ecological metadata and explainable inference.*
+
+Discover Computing, 29(734).
+
+DOI : https://doi.org/10.1007/s10791-026-10536-9
